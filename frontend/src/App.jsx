@@ -1,9 +1,11 @@
 import { useState, useEffect } from 'react'
 import axios from 'axios'
-import { BarChart3, Activity, Database, AlertCircle, Search, Filter } from 'lucide-react'
+import { BarChart3, Activity, Database, AlertCircle, Search, Filter, MessageSquare } from 'lucide-react'
 import { InfoTooltip } from './components/Tooltip'
 import { TimeRangeSelector } from './components/TimeRangeSelector'
 import { StatDetailModal } from './components/StatDetailModal'
+import { MessageDetailModal } from './components/MessageDetailModal'
+import { MessagesView } from './components/MessagesView'
 import { getStatDescription } from './statDescriptions'
 
 const API_BASE = 'http://127.0.0.1:8000'
@@ -18,10 +20,77 @@ function App() {
   const [filterType, setFilterType] = useState('all')
   const [timeRange, setTimeRange] = useState({ type: 'preset', preset: 'all_time' })
   const [selectedStat, setSelectedStat] = useState(null)
+  
+  // Message browsing state
+  const [messages, setMessages] = useState([])
+  const [messagesLoading, setMessagesLoading] = useState(false)
+  const [messagesPagination, setMessagesPagination] = useState(null)
+  const [selectedMessageId, setSelectedMessageId] = useState(null)
+  const [messageFilters, setMessageFilters] = useState({
+    page: 1,
+    limit: 20,
+    sort: 'recent',
+    message_type: null,
+    has_code: null,
+    has_thinking: null,
+    has_tools: null,
+    search: ''
+  })
 
+  // Load stats data on mount and when time range changes
   useEffect(() => {
     loadData()
   }, [timeRange])
+
+  // Load messages when on messages tab or filters change
+  useEffect(() => {
+    if (activeCategory === 'messages') {
+      loadMessages()
+    }
+  }, [activeCategory, messageFilters])
+
+  const loadMessages = async () => {
+    try {
+      setMessagesLoading(true)
+      
+      const params = new URLSearchParams()
+      params.append('page', messageFilters.page)
+      params.append('limit', messageFilters.limit)
+      params.append('sort', messageFilters.sort)
+      if (messageFilters.message_type) params.append('message_type', messageFilters.message_type)
+      if (messageFilters.has_code !== null) params.append('has_code', messageFilters.has_code)
+      if (messageFilters.has_thinking !== null) params.append('has_thinking', messageFilters.has_thinking)
+      if (messageFilters.has_tools !== null) params.append('has_tools', messageFilters.has_tools)
+      if (messageFilters.search) params.append('search', messageFilters.search)
+      
+      // Add time range to messages filter
+      if (timeRange.type === 'preset') {
+        params.append('preset', timeRange.preset)
+      } else if (timeRange.type === 'custom') {
+        params.append('start_date', timeRange.start)
+        params.append('end_date', timeRange.end)
+      }
+      
+      const response = await fetch(`${API_BASE}/api/messages?${params}`)
+      const data = await response.json()
+      
+      setMessages(data.messages)
+      setMessagesPagination(data.pagination)
+      setMessagesLoading(false)
+    } catch (err) {
+      console.error('Error loading messages:', err)
+      setMessagesLoading(false)
+    }
+  }
+
+  const handleMessageFilterChange = (key, value) => {
+    setMessageFilters(prev => ({ ...prev, [key]: value, page: 1 }))
+  }
+
+  const handleMessagePageChange = (newPage) => {
+    setMessageFilters(prev => ({ ...prev, page: newPage }))
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 
   const loadData = async () => {
     try {
@@ -198,13 +267,15 @@ function App() {
               <BarChart3 className="w-8 h-8 text-primary-600" />
               <h1 className="text-3xl font-bold text-slate-800">Cursor Stats Dashboard</h1>
             </div>
-            <button 
-              onClick={loadData}
-              className="bg-primary-600 hover:bg-primary-700 text-white font-medium py-2 px-4 rounded-lg transition-colors flex items-center space-x-2"
-            >
-              <Activity className="w-4 h-4" />
-              <span>Refresh</span>
-            </button>
+            <div className="flex items-center gap-3">
+              <button 
+                onClick={loadData}
+                className="bg-primary-600 hover:bg-primary-700 text-white font-medium py-2 px-4 rounded-lg transition-colors flex items-center space-x-2"
+              >
+                <Activity className="w-4 h-4" />
+                <span>Refresh</span>
+              </button>
+            </div>
           </div>
         </div>
       </header>
@@ -358,9 +429,22 @@ function App() {
                       : 'text-slate-600 hover:text-slate-800 hover:bg-white'
                   }`}
                 >
-                  All Stats ({Object.values(stats).reduce((acc, cat) => acc + Object.keys(cat).length, 0)})
+                  ALL STATS ({Object.values(stats).reduce((acc, cat) => acc + Object.keys(cat).length, 0)})
                 </button>
-                {Object.keys(stats).map((category) => (
+                
+                <button
+                  onClick={() => setActiveCategory('messages')}
+                  className={`px-6 py-4 text-sm font-medium whitespace-nowrap transition-colors ${
+                    activeCategory === 'messages'
+                      ? 'text-primary-600 border-b-2 border-primary-600 bg-white'
+                      : 'text-slate-600 hover:text-slate-800 hover:bg-white'
+                  }`}
+                >
+                  <MessageSquare className="w-4 h-4 inline mr-2" />
+                  MESSAGES ({messagesPagination?.total_count?.toLocaleString() || stats.messages?.total_messages?.value?.toLocaleString() || '0'})
+                </button>
+
+                {Object.keys(stats).filter(cat => cat !== 'messages').map((category) => (
                   <button
                     key={category}
                     onClick={() => setActiveCategory(category)}
@@ -376,69 +460,95 @@ function App() {
               </div>
             </div>
 
-            {/* Stats List */}
+            {/* Content Area */}
             <div className="p-6">
-              <div className="space-y-4">
-                {Object.entries(stats)
-                  .filter(([category]) => activeCategory === 'all' || activeCategory === category)
-                  .map(([category, categoryStats]) => {
-                    const filteredStats = filterStats(categoryStats)
-                    
-                    if (filteredStats.length === 0) return null
-                    
-                    return (
-                      <div key={category} className="space-y-3">
-                        {activeCategory === 'all' && (
-                          <h3 className="text-lg font-semibold text-slate-800 border-b pb-2 mb-3">
-                            {category.replace('_', ' ').toUpperCase()}
-                          </h3>
-                        )}
-                        {filteredStats.map(([statId, statData]) => (
-                          <div 
-                            key={`${category}-${statId}`}
-                            className="bg-slate-50 rounded-lg p-4 hover:bg-slate-100 transition-colors border border-slate-200 cursor-pointer"
-                            onClick={() => handleStatClick(statId, statData, category)}
-                          >
-                            <div className="flex items-start justify-between">
-                              <div className="flex-1">
-                                <div className="flex items-center space-x-2 mb-2">
-                                  <span className="text-xs font-mono bg-primary-100 text-primary-700 px-2 py-1 rounded">
-                                    {statId}
-                                  </span>
-                                  <span className="text-xs font-mono bg-slate-200 text-slate-700 px-2 py-1 rounded">
-                                    {statData.type}
-                                  </span>
-                                  <InfoTooltip description={getStatDescription(statId)} />
+              {/* Messages Browse View */}
+              {activeCategory === 'messages' && (
+                <MessagesView 
+                  messages={messages}
+                  loading={messagesLoading}
+                  pagination={messagesPagination}
+                  filters={messageFilters}
+                  onFilterChange={handleMessageFilterChange}
+                  onPageChange={handleMessagePageChange}
+                  onMessageClick={(msgId) => setSelectedMessageId(msgId)}
+                />
+              )}
+
+              {/* Stats List View */}
+              {activeCategory !== 'messages' && (
+                <div className="space-y-4">
+                  {Object.entries(stats)
+                    .filter(([category]) => activeCategory === 'all' || activeCategory === category)
+                    .filter(([category]) => category !== 'messages')
+                    .map(([category, categoryStats]) => {
+                      const filteredStats = filterStats(categoryStats)
+                      
+                      if (filteredStats.length === 0) return null
+                      
+                      return (
+                        <div key={category} className="space-y-3">
+                          {activeCategory === 'all' && (
+                            <h3 className="text-lg font-semibold text-slate-800 border-b pb-2 mb-3">
+                              {category.replace('_', ' ').toUpperCase()}
+                            </h3>
+                          )}
+                          {filteredStats.map(([statId, statData]) => (
+                            <div 
+                              key={`${category}-${statId}`}
+                              className="bg-slate-50 rounded-lg p-4 hover:bg-slate-100 transition-colors border border-slate-200 cursor-pointer"
+                              onClick={() => handleStatClick(statId, statData, category)}
+                            >
+                              <div className="flex items-start justify-between">
+                                <div className="flex-1">
+                                  <div className="flex items-center space-x-2 mb-2">
+                                    <span className="text-xs font-mono bg-primary-100 text-primary-700 px-2 py-1 rounded">
+                                      {statId}
+                                    </span>
+                                    <span className="text-xs font-mono bg-slate-200 text-slate-700 px-2 py-1 rounded">
+                                      {statData.type}
+                                    </span>
+                                    <InfoTooltip description={getStatDescription(statId)} />
+                                  </div>
+                                  <p className="text-slate-700 font-medium mb-1">{statData.label}</p>
+                                  <p className="text-xs text-slate-500">Source: {statData.data_source}</p>
                                 </div>
-                                <p className="text-slate-700 font-medium mb-1">{statData.label}</p>
-                                <p className="text-xs text-slate-500">Source: {statData.data_source}</p>
-                              </div>
-                              <div className="text-right ml-4">
-                                <div className="text-2xl font-bold text-slate-800">
-                                  {renderStatValue(statData.value, statData.type)}
+                                <div className="text-right ml-4">
+                                  <div className="text-2xl font-bold text-slate-800">
+                                    {renderStatValue(statData.value, statData.type)}
+                                  </div>
                                 </div>
                               </div>
                             </div>
-                          </div>
-                        ))}
-                      </div>
-                    )
-                  })}
-                
-                {/* No Results Message */}
-                {Object.entries(stats)
-                  .filter(([category]) => activeCategory === 'all' || activeCategory === category)
-                  .every(([_, categoryStats]) => filterStats(categoryStats).length === 0) && (
-                  <div className="text-center py-12">
-                    <AlertCircle className="w-16 h-16 text-slate-300 mx-auto mb-4" />
-                    <h3 className="text-xl font-semibold text-slate-700 mb-2">No stats found</h3>
-                    <p className="text-slate-500">Try adjusting your search or filters</p>
-                  </div>
-                )}
-              </div>
+                          ))}
+                        </div>
+                      )
+                    })}
+                  
+                  {/* No Results Message */}
+                  {Object.entries(stats)
+                    .filter(([category]) => activeCategory === 'all' || activeCategory === category)
+                    .filter(([category]) => category !== 'messages')
+                    .every(([_, categoryStats]) => filterStats(categoryStats).length === 0) && (
+                    <div className="text-center py-12">
+                      <AlertCircle className="w-16 h-16 text-slate-300 mx-auto mb-4" />
+                      <h3 className="text-xl font-semibold text-slate-700 mb-2">No stats found</h3>
+                      <p className="text-slate-500">Try adjusting your search or filters</p>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
+      )}
+
+      {/* Message Detail Modal */}
+      {selectedMessageId && (
+        <MessageDetailModal
+          messageId={selectedMessageId}
+          onClose={() => setSelectedMessageId(null)}
+        />
       )}
 
       {/* Stat Detail Modal */}
@@ -448,6 +558,14 @@ function App() {
           statId={selectedStat.id}
           category={selectedStat.category}
           onClose={handleCloseModal}
+        />
+      )}
+
+      {/* Message Detail Modal */}
+      {selectedMessageId && (
+        <MessageDetailModal
+          messageId={selectedMessageId}
+          onClose={() => setSelectedMessageId(null)}
         />
       )}
     </div>
